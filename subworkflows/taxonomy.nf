@@ -54,3 +54,42 @@ process tax_classify {
     """
 }
 
+
+// Per-OTU taxonomy table
+process tax_table {
+
+    label "main_container"
+    // cpus 1
+
+    publishDir(
+      path: "${params.outdir}",
+      mode: "${params.storagemode}",
+      saveAs: { filename -> filename.endsWith("_LULU.txt.gz") ? "05.LULU/${filename}" : "04.PooledResults/${filename}" }
+    )
+
+    input:
+      path raw             // sintaxer.tsv
+      path info            // index_info.txt
+      path lulu_otutab     // OTU_table_LULU.txt.gz (or `no_lulu`)
+
+    output:
+      path "OTU_taxonomy.txt.gz",      emit: table
+      path "OTU_taxonomy_LULU.txt.gz", emit: lulu_table, optional: true
+      tuple val("${task.process}"), val('R'), eval('Rscript -e "cat(R.version.string)" | sed "s/R version //" | cut -d" " -f1'), topic: versions
+      tuple val("${task.process}"), val('data.table'), eval('Rscript -e "cat(as.character(packageVersion(\'data.table\')))"'), topic: versions
+
+    script:
+    def luluArg = lulu_otutab.name == "no_lulu" ? "NA" : lulu_otutab
+    """
+    echo -e "Preparing the taxonomy table\\n"
+
+    taxonomy_table.R \
+      --raw      ${raw} \
+      --info     ${info} \
+      --lulu     ${luluArg} \
+      --out      OTU_taxonomy.txt.gz \
+      --lulu-out OTU_taxonomy_LULU.txt.gz \
+      --threads  ${task.cpus}
+    """
+}
+
