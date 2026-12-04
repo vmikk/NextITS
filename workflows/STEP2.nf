@@ -1018,6 +1018,7 @@ process render_report_s2 {
       path lulu_otutab
       path lulu_stats
       path uc_pooled
+      path taxonomy       // OTU_taxonomy.txt.gz (or `no_taxonomy`)
       path versions
       path params_tsv
       path methods
@@ -1042,6 +1043,7 @@ process render_report_s2 {
       --lulu-otutab  ${lulu_otutab} \
       --lulu-stats   ${lulu_stats} \
       --uc-pooled    ${uc_pooled} \
+      --taxonomy     ${taxonomy} \
       --params       ${params_tsv} \
       --versions     ${versions} \
       --methods      ${methods} \
@@ -1351,6 +1353,7 @@ workflow S2 {
     ch_s2_lulu,
     ch_s2_lulustats,
     ch_s2_uc,
+    ch_s2_tax,
     ch_versions_yml,
     ch_params_tsv,
     document_analysis_s2.out.docs,
