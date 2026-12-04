@@ -635,6 +635,18 @@ ${logoColors.dim}----------------------------------------------------${logoColor
       }
     }
 
+    // Taxonomic annotation: the database must exist; warn if it is for a different rRNA region than used in Step-1
+    if (params.tax_db) {
+      def taxdb = resolveTaxDb(params)
+      if (taxdb.error) {
+        println errorMsg(taxdb.error, params.monochrome_logs)
+        exit(1)
+      }
+      taxDbRegionWarnings(taxdb, step1Runs(params.data_path.toString())).each { msg ->
+        println warningMsg(msg, params.monochrome_logs)
+      }
+    }
+
   }  // end of Step-2 parameter validation
 
 
