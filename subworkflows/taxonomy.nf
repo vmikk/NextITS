@@ -93,3 +93,20 @@ process tax_table {
     """
 }
 
+
+workflow TAXONOMY {
+
+    take:
+      otus           // OTU sequences (OTUs.fa.gz)
+      lulu_otutab    // LULU-curated OTU table (or `no_lulu`)
+      db             // reference database (SINTAX-formatted FASTA)
+
+    main:
+      tax_index(db)
+      tax_classify(otus, tax_index.out.index)
+      tax_table(tax_classify.out.raw, tax_index.out.info, lulu_otutab)
+
+    emit:
+      table      = tax_table.out.table
+      lulu_table = tax_table.out.lulu_table
+}
