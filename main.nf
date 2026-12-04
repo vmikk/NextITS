@@ -239,6 +239,11 @@ params {
     // Reference databases
     db_dir: String? = null                       // folder with reference databases; falls back to env NEXTITS_DB_DIR
 
+    // Taxonomic annotation of OTUs with sintaxer (skipped if `tax_db` is not set)
+    tax_db: String? = null                       // database id (folder in <db_dir>/taxonomy/), path to a database folder, or path to a SINTAX-formatted FASTA
+    tax_cutoff: Float = 0.8                      // minimum bootstrap support to assign a rank
+    tax_strand: String = "plus"                  // "plus" (sequences in forward orientation) or "both"
+
     // Alternative dereplication as in UNITE:
     // Allow query sequences to vary 4% in length at 100% similarity
     // These are only used when alignment_penalties == "UNITE"
