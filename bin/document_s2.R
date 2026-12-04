@@ -74,7 +74,8 @@ citation_db <- list(
   biostrings= "Pagès H, Aboyoun P, Gentleman R, DebRoy S (2025) Biostrings: Efficient manipulation of biological strings. DOI:10.18129/B9.bioc.Biostrings",
   datatable = "Barrett T, Dowle M, Srinivasan A, Gorecki J, Chirico M, Hocking T, Schwendinger B, Krylov I (2025) data.table: Extension of data.frame. URL: <https://r-datatable.com>",
   optimotu  = "Furneaux B, Anslan S, Somervuo P, Hultman J, Abrego N, Roslin T, Ovaskainen O (2025) OptimOTU: Taxonomically aware OTU clustering with optimized thresholds and a bioinformatics workflow for metabarcoding data. arXiv:2502.10350. DOI:10.48550/arXiv.2502.10350",
-  sintaxer  = "Mikryukov V (2026) sintaxer: deterministic SINTAX-style taxonomy classifier. URL: https://github.com/vmikk/sintaxer"
+  sintaxer  = "Mikryukov V (2026) sintaxer: deterministic SINTAX-style taxonomy classifier. URL: https://github.com/vmikk/sintaxer",
+  sintax    = "Edgar RC (2016) SINTAX: a simple non-Bayesian taxonomy classifier for 16S and ITS sequences. bioRxiv 074161. DOI:10.1101/074161"
 )
 
 
@@ -262,6 +263,34 @@ emit_rrna_parts <- function(p, v) {
     it was taken from the most abundant OTU member.")
 }
 
+emit_taxonomy <- function(p, v) {
+  title   <- getp(p, "tax_db.title", "")
+  version <- getp(p, "tax_db.version", "")
+  if(!nzchar(title)){ title <- getp(p, "tax_db.id", getp(p, "tax_db", "")) }
+
+  ## Database name (a FASTA file given with `--tax_db` is titled "User-supplied database (<file name>)")
+  if(grepl("^User-supplied", title)){
+    db_txt <- paste0("a u", substring(title, 2))
+  } else {
+    db_txt <- if(grepl("database", title, ignore.case = TRUE)){ glue("the {title}") } else { glue("the {title} reference database") }
+    if(nzchar(version) && !grepl(version, title, fixed = TRUE)){
+      db_txt <- glue("{db_txt} (version {version})")
+    }
+  }
+
+  strand_txt <- ""
+  if(getp(p, "tax_strand", "plus") == "both"){
+    strand_txt <- " Both strands of each sequence were scored, and the better-scoring strand was used."
+  }
+
+  glue("OTU representative sequences were taxonomically annotated using \\
+    sintaxer v.{getv(v,'tax_classify','sintaxer')} (Mikryukov, 2026), \\
+    an implementation of the SINTAX algorithm (Edgar, 2016), \\
+    against {db_txt}. \\
+    Ranks with bootstrap support of at least {getp(p,'tax_cutoff',0.8)} were assigned \\
+    (100 bootstrap replicates).{strand_txt}")
+}
+
 
 ##################################
 ################################## Workflow-dependent method descriptions
@@ -347,6 +376,12 @@ build_docs <- function(versions, params){
     tools_used <- c(tools_used, "duckdb")
   }
 
+  ## Conditional: taxonomic annotation of OTUs
+  if(!is.na(getp(params, "tax_db"))){
+    body <- c(body, emit_taxonomy(params, versions))
+    tools_used <- c(tools_used, c("sintaxer", "sintax", "tax_db"))
+  }
+
   ## Generate citations
   tools_used <- unique(tools_used)
   citations <- trim_na( unlist(citation_db[tools_used]) )
@@ -369,11 +404,22 @@ cat("Loading versions YAML...\n")
 versions <- yaml::read_yaml(versions_path)
 
 cat("Loading params table...\n")
-params <- data.table::fread(params_path, sep = "\t", header = TRUE, na.strings = c("", "NA"))
+## `pipeline_params.tsv` has no header (one `name<TAB>value` row per parameter)
+params <- data.table::fread(
+  params_path, sep = "\t", header = FALSE, quote = "",
+  colClasses = "character", na.strings = c("", "NA"))
 setnames(params, new = c("name", "value"))
 
 ## Reference set used for OptimOTU clustering (citation comes from the set's manifest; NA if absent)
 citation_db$optimotu_refset <- params[ name == "optimotu_refset.citation" ]$value[1]
+
+## Taxonomy database (citations come from the database manifest, several are separated by " | "; NA if absent)
+tax_db_citation <- params[ name == "tax_db.citation" ]$value[1]
+if(!is.na(tax_db_citation)){
+  citation_db$tax_db <- trimws(strsplit(tax_db_citation, " | ", fixed = TRUE)[[1]])
+} else {
+  citation_db$tax_db <- NA_character_
+}
 
 ## Build body and citations
 res <- build_docs(versions, params)
