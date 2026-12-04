@@ -4,6 +4,7 @@
  */
 
 include { resolveOptimotuRefset } from './optimotu_refset'
+include { resolveTaxDb } from './tax_db'
 include { getColors } from './colors'
 
 def parameterSummary(workflow, params) {
@@ -69,6 +70,11 @@ def parameterSummary(workflow, params) {
             summary += "  ${colors.green}optimotu_db${colors.reset}      : ${colors.cyan}${refset_txt}${colors.reset}\n"
             summary += "  ${colors.green}split_rank${colors.reset}       : ${colors.cyan}${params.optimotu_split_rank}${colors.reset}\n"
             summary += "  ${colors.green}closed_ref_from${colors.reset}  : ${colors.cyan}${params.optimotu_closed_ref_from}${colors.reset}\n"
+        }
+        if (params.tax_db) {
+            def taxdb = resolveTaxDb(params)
+            def taxdb_txt = taxdb.error ? "${params.tax_db} (not usable)" : "${taxdb.id} (${taxdb.reference})"
+            summary += "  ${colors.green}tax_db${colors.reset}           : ${colors.cyan}${taxdb_txt}${colors.reset}\n"
         }
     }
 
