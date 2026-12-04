@@ -661,8 +661,33 @@
         "db_dir": {
           "type": "string",
           "format": "directory-path",
-          "description": "Folder with reference databases (if not set, the `NEXTITS_DB_DIR` environment variable is used)",
+          "description": "Folder with reference databases, with `optimotu/` (OptimOTU reference sets) and `taxonomy/` (taxonomy databases) subfolders (if not set, the `NEXTITS_DB_DIR` environment variable is used)",
           "fa_icon": "fas fa-folder-open"
+        }
+      }
+    },
+    "taxonomic_annotation": {
+      "title": "Taxonomic annotation",
+      "type": "object",
+      "description": "Taxonomic annotation of OTUs with sintaxer (SINTAX algorithm); skipped if `--tax_db` is not set",
+      "properties": {
+        "tax_db": {
+          "type": "string",
+          "description": "Taxonomy database: an id (folder name in `<db_dir>/taxonomy/`, e.g. `eukaryome_its_v2.2` or `eukaryome_ssu_v4_v2.2`), a path to a database folder, or a path to a SINTAX-formatted FASTA file",
+          "fa_icon": "fas fa-database"
+        },
+        "tax_cutoff": {
+          "type": "number",
+          "default": 0.8,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Minimum bootstrap support to assign a taxonomic rank"
+        },
+        "tax_strand": {
+          "type": "string",
+          "default": "plus",
+          "enum": ["plus", "both"],
+          "description": "Strand of OTU sequences to classify (`plus` for sequences in forward orientation, `both` to also try the reverse complement)"
         }
       }
     },
@@ -963,6 +988,9 @@
     },
     {
       "$ref": "#/$defs/optimotu_clustering"
+    },
+    {
+      "$ref": "#/$defs/taxonomic_annotation"
     },
     {
       "$ref": "#/$defs/common_parameters"
