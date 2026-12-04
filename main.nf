@@ -321,6 +321,8 @@ include { stepSchema } from './modules/param_utils.nf'
 
 // Include OptimOTU reference-set resolver
 include { resolveOptimotuRefset } from './modules/optimotu_refset'
+include { resolveTaxDb; taxDbRegionWarnings } from './modules/tax_db'
+include { step1Runs } from './modules/step1_results.nf'
 
 // Include workflows
 // NB! `include` statements are static, meaning they are resolved at compile time rather than at runtime!
