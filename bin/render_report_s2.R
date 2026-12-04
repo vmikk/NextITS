@@ -17,6 +17,7 @@ option_list <- list(
   make_option("--lulu-otutab", type = "character", default = NULL, help = "OTU_table_LULU.txt.gz"),
   make_option("--lulu-stats",  type = "character", default = NULL, help = "LULU_merging_statistics.txt.gz"),
   make_option("--uc-pooled",   type = "character", default = NULL, help = "UC_Pooled.parquet"),
+  make_option("--taxonomy",    type = "character", default = NULL, help = "OTU_taxonomy.txt.gz (or `no_taxonomy`)"),
   make_option("--params",      type = "character", default = NULL, help = "pipeline_params.tsv"),
   make_option("--versions",    type = "character", default = NULL, help = "software_versions.yml"),
   make_option("--methods",     type = "character", default = NULL, help = "README_Step2_Methods.txt"),
@@ -407,14 +408,17 @@ len_fig <- if (is_usable_file(opt$otus) && requireNamespace("Biostrings", quietl
 
 ## ------------------------------------------------------------------ LULU
 
-lulu_section <- if (!is.null(lulu_wide)) {
+## Reads per LULU-curated OTU (also used as the OTU set of the taxonomy section)
+lulu_tot <- if (!is.null(lulu_wide)) {
   long <- melt(lulu_wide, id.vars = names(lulu_wide)[[1L]],
                variable.name = "SampleID", value.name = "Abundance")
   setnames(long, 1L, "OTU")   # whatever the first column was called
   long[, Abundance := as.numeric(Abundance)]
   long <- long[is.finite(Abundance) & Abundance > 0]
-  lulu_tot <- long[, .(Total = sum(Abundance)), by = OTU]
+  long[, .(Total = sum(Abundance)), by = OTU]
+} else NULL
 
+lulu_section <- if (!is.null(lulu_tot)) {
   cmp <- data.table(
     Stage = c("Before LULU", "After LULU"),
     OTUs = c(n_otu, nrow(lulu_tot)),
@@ -440,6 +444,153 @@ lulu_section <- if (!is.null(lulu_wide)) {
       }
     }
   }
+  bits
+} else NULL
+
+## -------------------------------------------------------------- taxonomy
+
+## Per-OTU table from `taxonomy_table.R`: one column per rank with the name assigned at the cutoff,
+## `<Rank>_conf`, Prediction, Strand
+tax <- if (is_usable_file(opt$taxonomy)) {
+  x <- tryCatch(fread(opt$taxonomy, sep = "\t", quote = "", colClasses = "character",
+                      na.strings = NULL, showProgress = FALSE), error = function(e) NULL)
+  if (!is.null(x) && "OTU" %in% names(x)) unique(x, by = "OTU") else NULL
+} else NULL
+
+tax_cutoff <- getp(params, "tax_cutoff", NA_character_)
+tax_db_id  <- getp(params, "tax_db.id", getp(params, "tax_db", "\u2014"))
+
+tax_section <- if (!is.null(tax)) {
+  ## Rank columns are the ones with a matching `<Rank>_conf` column, highest rank first
+  ranks <- sub("_conf$", "", grep("_conf$", names(tax), value = TRUE))
+  ranks <- ranks[ranks %in% names(tax)]
+
+  ## Final OTU set: LULU-curated OTUs if LULU was run
+  fin <- if (!is.null(lulu_tot)) lulu_tot[, .(OTU, Reads = Total)] else otu_tot[, .(OTU, Reads = Total)]
+  set_lab <- if (!is.null(lulu_tot)) paste0("LULU-curated ", unit) else unit
+  tx <- merge(fin, tax[, c("OTU", ranks), with = FALSE], by = "OTU", all.x = TRUE, sort = FALSE)
+  n_missing <- sum(!fin$OTU %chin% tax$OTU)
+  if (n_missing > 0L) message("Warning: ", n_missing, " OTU(s) are missing from the taxonomy table")
+  for (r in ranks) set(tx, i = which(is.na(tx[[r]])), j = r, value = "")
+
+  ## Non-target (decoy) categories of the database: top-level names starting with `_` (e.g. `_Bacteria`, `_Unispike1`)
+  top_ranks <- intersect(c("Domain", "Kingdom"), ranks)
+  decoy <- if (length(top_ranks) > 0L) Reduce(`|`, lapply(top_ranks, function(r) startsWith(tx[[r]], "_"))) else FALSE
+  tx[, Decoy := decoy]
+
+  tot_otus  <- nrow(tx)
+  tot_reads <- sum(tx$Reads)
+  cut_txt   <- if (!is.na(tax_cutoff)) paste0("bootstrap support ≥ ", tax_cutoff) else "bootstrap support above the cutoff"
+  decoy_txt <- "Non-target (decoy)"
+
+  ## Assigned names joined down to the deepest assigned rank
+  lineage <- rep("", tot_otus)
+  for (r in ranks) {
+    v <- tx[[r]]
+    lineage <- ifelse(nzchar(v), ifelse(nzchar(lineage), paste0(lineage, "; ", v), v), lineage)
+  }
+  tx[, Lineage := ifelse(nzchar(lineage), lineage, "Unassigned")]
+
+  none   <- tx$Lineage == "Unassigned"
+  deep   <- if (length(ranks) > 0L) nzchar(tx[[ranks[[length(ranks)]]]]) & !tx$Decoy else rep(FALSE, tot_otus)
+  bits <- list(
+    p(class = "hint", paste0(
+      "OTU representative sequences were classified with sintaxer against ", tax_db_id,
+      "; a rank is assigned at ", cut_txt, ". ",
+      "Numbers refer to the ", fmt_int(tot_otus), " ", set_lab, " and their reads. ",
+      "Per-OTU results are in ",
+      if (!is.null(lulu_tot)) "05.LULU/OTU_taxonomy_LULU.txt.gz (all OTUs: 04.PooledResults/OTU_taxonomy.txt.gz)."
+      else "04.PooledResults/OTU_taxonomy.txt.gz.")),
+    callout(paste0(
+      if (length(ranks) > 0L) paste0(
+        fmt_pct(safe_pct(sum(deep), tot_otus)), " of ", unit, " (",
+        fmt_pct(safe_pct(sum(tx$Reads[deep]), tot_reads)), " of reads) are assigned down to ",
+        tolower(ranks[[length(ranks)]]), "; ") else "",
+      fmt_pct(safe_pct(sum(none), tot_otus)), " of ", unit, " (",
+      fmt_pct(safe_pct(sum(tx$Reads[none]), tot_reads)), " of reads) have no assigned rank",
+      if (any(tx$Decoy)) paste0(
+        "; ", fmt_int(sum(tx$Decoy)), " ", unit, " (",
+        fmt_pct(safe_pct(sum(tx$Reads[tx$Decoy]), tot_reads)),
+        " of reads) are assigned to non-target (decoy) categories of the database") else "",
+      ".")))
+
+  ## Share of OTUs and reads with a name at each rank
+  ## (chart data go in as lists, so that a single value is still written as a JSON array)
+  if (length(ranks) > 0L && tot_otus > 0L) {
+    asg <- rbindlist(lapply(ranks, function(r) {
+      hit <- nzchar(tx[[r]]) & !tx$Decoy
+      data.table(Rank = r, OTUs = safe_pct(sum(hit), tot_otus), Reads = safe_pct(sum(tx$Reads[hit]), tot_reads))
+    }))
+    o <- .base_opt(legend = TRUE, grid = list(left = 8, right = 18, top = 46, bottom = 8))
+    o$xAxis <- list(type = "category", data = as.list(asg$Rank), axisTick = list(alignWithLabel = TRUE))
+    o$yAxis <- list(type = "value", min = 0, max = 100, name = "% assigned",
+                    nameLocation = "end", nameGap = 12, nameTextStyle = list(align = "left"),
+                    axisLabel = list(formatter = "{value}%"))
+    o$tooltip$valueFormatter <- js_fn("pctValue", 1L)
+    o$series <- list(
+      list(name = paste0("% of ", unit), type = "bar", barMaxWidth = 28, data = as.list(round(asg$OTUs, 2)),
+           itemStyle = list(color = PAL[[1L]], borderRadius = c(3, 3, 0, 0)), emphasis = list(focus = "series")),
+      list(name = "% of reads", type = "bar", barMaxWidth = 28, data = as.list(round(asg$Reads, 2)),
+           itemStyle = list(color = PAL[[2L]], borderRadius = c(3, 3, 0, 0)), emphasis = list(focus = "series")))
+    bits <- c(bits, list(echart(o, height = 320, title = "Assigned at each rank",
+      caption = paste0(
+        "Share of ", unit, " and of reads with a name assigned at each rank (", cut_txt, "). ",
+        "sintaxer assigns ranks down to genus.",
+        if (any(tx$Decoy)) " Hits to non-target (decoy) categories are not counted as assigned." else ""))))
+  }
+
+  ## Read share by phylum (or by the highest rank, if the database has no phyla)
+  grp_rank <- if ("Phylum" %in% ranks) "Phylum" else if (length(ranks) > 0L) ranks[[1L]] else NULL
+  if (!is.null(grp_rank) && tot_reads > 0) {
+    tx[, Group := ifelse(Decoy, decoy_txt, ifelse(nzchar(get(grp_rank)), get(grp_rank), "Unassigned"))]
+    g <- tx[, .(OTUs = .N, Reads = sum(Reads)), by = Group]
+    named <- g[!Group %chin% c(decoy_txt, "Unassigned")][order(-Reads, Group)]
+    shown <- head(named, 15L)
+    rest  <- named[-seq_len(nrow(shown))]
+    bars  <- rbind(
+      shown,
+      if (nrow(rest) > 0L) data.table(Group = paste0("Other (", nrow(rest), " taxa)"),
+                                      OTUs = sum(rest$OTUs), Reads = sum(rest$Reads)),
+      g[Group == "Unassigned"],
+      g[Group == decoy_txt])
+    o <- .base_opt(legend = TRUE, grid = list(left = 8, right = 24, top = 46, bottom = 8))
+    o$yAxis <- list(type = "category", data = as.list(bars$Group), inverse = TRUE,
+                    axisTick = list(alignWithLabel = TRUE))
+    o$xAxis <- list(type = "value", min = 0, axisLabel = list(formatter = "{value}%"))
+    o$tooltip$valueFormatter <- js_fn("pctValue", 1L)
+    o$series <- list(
+      list(name = paste0("% of ", unit), type = "bar", barMaxWidth = 14,
+           data = as.list(round(safe_pct(bars$OTUs, tot_otus), 2)),
+           itemStyle = list(color = PAL[[1L]], borderRadius = c(0, 3, 3, 0)), emphasis = list(focus = "series")),
+      list(name = "% of reads", type = "bar", barMaxWidth = 14,
+           data = as.list(round(safe_pct(bars$Reads, tot_reads), 2)),
+           itemStyle = list(color = PAL[[2L]], borderRadius = c(0, 3, 3, 0)), emphasis = list(focus = "series")))
+    bits <- c(bits, list(echart(o, height = max(240, 30 * nrow(bars) + 70),
+      title = paste0("Reads by ", tolower(grp_rank)),
+      caption = paste0(
+        if (nrow(shown) > 0L) paste0(
+          "Top ", nrow(shown), " ", tolower(grp_rank), " names by reads",
+          if (nrow(rest) > 0L) paste0("; the remaining ", nrow(rest), " are pooled as Other") else "", ". ") else "",
+        "Unassigned: no ", tolower(grp_rank), " name at ", cut_txt, ".",
+        if (any(tx$Decoy)) " Non-target (decoy): assigned to a decoy category of the database (name starting with \"_\")." else ""))))
+  }
+
+  ## Most abundant lineages
+  lt <- tx[, .(OTUs = .N, Reads = sum(Reads)), by = Lineage]
+  setorder(lt, -Reads, Lineage)
+  lt[, Reads_pct := safe_pct(Reads, tot_reads)]
+  top_lin <- head(lt, 30L)
+  bits <- c(bits, list(
+    subhead("taxonomy-top", "Most abundant lineages"),
+    ## Lineages are long and table cells do not wrap, so the numbers go first
+    dt_table(top_lin, cols = c("Reads", "Reads_pct", "OTUs", "Lineage"),
+      labels = c("Reads", "% of reads", unit, "Lineage"),
+      fmt = list(OTUs = "int", Reads = "int", Reads_pct = "pct"),
+      bar_cols = "Reads", cols_menu = FALSE, download = "step2_taxonomy_top.tsv",
+      caption = paste0(
+        "Top ", nrow(top_lin), " of ", fmt_int(nrow(lt)), " lineages by reads. ",
+        "A lineage lists the names assigned at ", cut_txt, ", down to the deepest assigned rank; ",
+        "sintaxer assigns ranks down to genus. ", unit, " without any assigned rank are grouped as Unassigned."))))
   bits
 } else NULL
 
@@ -498,13 +649,18 @@ sections <- list(
 
   if (!is.null(lulu_section)) sec("lulu", "LULU curation", lulu_section),
 
+  if (!is.null(tax_section)) sec("taxonomy", "Taxonomy", tax_section,
+      subs = list(c("taxonomy-top", "Top lineages"))),
+
   sec("settings", "Run settings",
       command_panel(opt$command, extra = c(
         "Pre-clustering"  = getp(params, "preclustering", "\u2014"),
         "Clustering"      = getp(params, "clustering", "\u2014"),
         if (clustering == "optimotu") c("Reference set" = getp(params, "optimotu_refset.id", "\u2014"))
         else c("OTU identity" = getp(params, "otu_id", "\u2014")),
-        "LULU curation"   = getp(params, "lulu", "\u2014"))),
+        "LULU curation"   = getp(params, "lulu", "\u2014"),
+        if (!is.null(tax)) c("Taxonomy DB" = paste0(tax_db_id,
+          if (!is.na(tax_cutoff)) paste0(" (cutoff ", tax_cutoff, ")") else "")))),
       p(class = "hint", HTML(paste0(
         "Every resolved parameter, including defaults, is listed in ",
         '<a href="../pipeline_info/pipeline_params.tsv">pipeline_params.tsv</a>.')))),
