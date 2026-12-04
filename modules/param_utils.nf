@@ -41,8 +41,8 @@ def polyGEnabled(value) {
 def stepSchema(schema_path, step) {
 
     def other_groups = [
-        "Step1":    ["step_2_specific_parameters", "optimotu_clustering"],
-        "seqstats": ["step_2_specific_parameters", "optimotu_clustering"],
+        "Step1":    ["step_2_specific_parameters", "optimotu_clustering", "taxonomic_annotation"],
+        "seqstats": ["step_2_specific_parameters", "optimotu_clustering", "taxonomic_annotation"],
         "Step2":    ["step_1_specific_parameters", "illumina_specific_parameters"]
     ][step] ?: []
 
