@@ -20,6 +20,7 @@
 //   * OptimOTU (taxon-specific thresholds)
 // - LULU (via MUMU implementation)
 // - Prepare OTU table (wide, aggregate sequence abundance by ASV/OTU/Swarm cluster)
+// - (optionally) Taxonomic annotation of OTUs with sintaxer
 
 include { software_versions_to_yaml } from '../modules/version_parser.nf'
 include { CLUSTERING }                from '../subworkflows/clustering_subworkflow.nf'
@@ -27,6 +28,8 @@ include { dumpParamsTsv }             from '../modules/dump_parameters.nf'
 include { chunkingEnabled }           from '../modules/param_utils.nf'
 include { optimotuRefset }            from '../modules/optimotu_refset.nf'
 include { step1Runs; step1RunsWarnings; step1RunsInfo; step1RunsDebug } from '../modules/step1_results.nf'
+include { taxDb; taxDbParamsRows }    from '../modules/tax_db.nf'
+include { TAXONOMY }                  from '../subworkflows/taxonomy.nf'
 
 // DADA2 with shared error estimation module
 include { dada2_error_est; papa2_error_est } from '../subworkflows/clustering_subworkflow.nf'
@@ -1283,6 +1286,22 @@ workflow S2 {
   }
 
 
+  // Taxonomic annotation of OTUs
+  // (the LULU-curated OTUs are a subset of all OTUs, so one classification covers both)
+  if( params.tax_db ){
+    def taxdb = taxDb(params)
+    TAXONOMY(
+      ch_s2_otus,
+      ch_s2_lulu,
+      file(taxdb.reference))
+    ch_s2_tax    = TAXONOMY.out.table
+    ch_taxdb_tsv = channel.fromList(taxDbParamsRows(taxdb))
+  } else {
+    ch_s2_tax    = file("no_taxonomy")
+    ch_taxdb_tsv = channel.empty()
+  }
+
+
   // Dump the software versions to a file
   ch_versions_yml = software_versions_to_yaml(channel.topic('versions'))
       .collectFile(
@@ -1305,6 +1324,7 @@ workflow S2 {
   // Dump the parameters to a file
   ch_params_tsv = dumpParamsTsv()
     .mix(ch_refset_tsv)
+    .mix(ch_taxdb_tsv)
     .collectFile(
         storeDir: "${params.tracedir}",
         name:     "pipeline_params.tsv",
