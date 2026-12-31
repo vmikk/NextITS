@@ -466,7 +466,9 @@ process primer_check {
       > primers.fa
 
     ## Find primer sites (edit distance <= primer_mismatches, both strands),
-    ## keep the first word of the header as read ID (columns are selected by name),
+    ## keep the first word of the header as read ID (columns are selected by name,
+    ## and their number is checked, as a tab in the header would shift them;
+    ## awk fails only at the end of the table, because sassy hangs if its output pipe is closed),
     ## merge overlapping hits and classify reads by the arrangement of primer sites
     echo -e "\\nSearching for primer sites"
     sassy search \
@@ -476,9 +478,14 @@ process primer_check {
       ${input} \
       2> sassy.log \
     | awk -F'\\t' -v OFS='\\t' '
-        NR == 1 { for(i = 1; i <= NF; i++){ col[\$i] = i }; next }
+        NR == 1 { for(i = 1; i <= NF; i++){ col[\$i] = i }; ncol = NF; next }
+        bad { next }
+        NF != ncol {
+          print "ERROR: unexpected number of columns in the sassy output (tabs in the read header?), read " \$col["text_id"] > "/dev/stderr"
+          bad = 1; next }
         { split(\$col["text_id"], id, " ")
-          print id[1], \$col["pat_id"], \$col["strand"], \$col["start"], \$col["end"], \$col["cost"] }' \
+          print id[1], \$col["pat_id"], \$col["strand"], \$col["start"], \$col["end"], \$col["cost"] }
+        END { exit bad }' \
     | LC_ALL=C sort -t\$'\\t' -k1,1 -k4,4n -S 256M --parallel=${task.cpus} \
     | classify_primer_hits.awk \
     > primer_classes.tsv
