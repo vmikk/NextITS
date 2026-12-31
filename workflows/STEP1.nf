@@ -83,6 +83,8 @@ process qc_se {
     #  - seqkit grep does not get faster with more threads here
     #  - the output is a temporary file (not published), so it is compressed with the fast level
     #    (igzip -1 is ~20x faster than pigz -7 on HiFi reads)
+    #  - only read IDs are kept in the headers: PacBio reads may carry tab-separated BAM tags
+    #    (e.g., `samtools fastq -T`), which break the table with primer sites in `primer_check`
 
     ## Limit Go runtime threads of seqkit (by default, one per host core)
     export GOMAXPROCS=2
@@ -113,6 +115,7 @@ process qc_se {
       --pattern "\$C_run" \\
       --pattern "\$G_run" \\
       --pattern "\$T_run" \\
+    | seqkit seq --only-id -w 0 --threads 1 \\
     | igzip -1 -c \\
     > "${input.getSimpleName()}.fq.gz"
 
